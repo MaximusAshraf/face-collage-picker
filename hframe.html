@@ -1,0 +1,145 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>face-frame</title>
+<!-- صفحة مخفية بتشغّل بصمة الوش: Human (محاذاة الوش بالـ mesh) + ArcFace MobileFaceNet (البصمة) بـ onnxruntime-web.
+     بتشتغل في سياق منفصل عشان ميتعارضش مع face-api بتاع كشف الجروبات، وبتبعت تقدّم التحميل للصفحة الأم. -->
+<script>
+const HUMAN_JS = "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/dist/human.js";
+const HUMAN_MODELS = "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/models/";
+const ORT_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/";
+const ARC_URL = "https://huggingface.co/immich-app/buffalo_s/resolve/main/recognition/model.onnx";   // ArcFace MobileFaceNet (InsightFace w600k_mbf)
+const SIZES = { humanJs: 1583413, ortJs: 540029, ortWasm: 10550433, arc: 13616099, humanModels: 2016886 };
+const TOTAL = Object.values(SIZES).reduce((a, b) => a + b, 0);
+
+const done = { humanJs: 0, ortJs: 0, ortWasm: 0, arc: 0, humanModels: 0 };
+let lastPost = 0, label = "";
+function post(force) {
+  const now = Date.now();
+  if (!force && now - lastPost < 120) return;
+  lastPost = now;
+  const d = Object.values(done).reduce((a, b) => a + b, 0);
+  parent.postMessage({ progress: { done: d, total: TOTAL, text: label } }, "*");
+}
+
+// تنزيل بتقدّم + كاش دايم (Cache Storage) عشان المرة الجاية تبقى فورية
+async function getBuf(url, key, text) {
+  label = text; post(true);
+  let cache = null;
+  try { cache = await caches.open("t11-models-v1"); const hit = await cache.match(url); if (hit) { const b = await hit.arrayBuffer(); done[key] = SIZES[key]; post(true); return b; } } catch {}
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error("فشل تحميل: " + url.split("/").pop());
+  const total = Number(resp.headers.get("content-length")) || SIZES[key];
+  const reader = resp.body.getReader(), chunks = []; let got = 0;
+  for (;;) {
+    const { done: fin, value } = await reader.read();
+    if (fin) break;
+    chunks.push(value); got += value.length;
+    done[key] = Math.min(SIZES[key], Math.round(got / total * SIZES[key])); post(false);
+  }
+  const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+  done[key] = SIZES[key]; post(true);
+  try { if (cache) await cache.put(url, new Response(buf.buffer.slice(0))); } catch {}
+  return buf.buffer;
+}
+async function loadScriptFrom(url, key, text) {
+  const buf = await getBuf(url, key, text);
+  await new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = URL.createObjectURL(new Blob([buf], { type: "text/javascript" }));
+    s.onload = res; s.onerror = () => rej(new Error("فشل تشغيل مكتبة"));
+    document.head.appendChild(s);
+  });
+}
+
+let human = null, sess = null, ready = null, chain = Promise.resolve(), inName = "", outName = "";
+
+function init() {
+  if (!ready) {
+    ready = (async () => {
+      await loadScriptFrom(ORT_BASE + "ort.min.js", "ortJs", "تحميل مشغّل النموذج");
+      const simd = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
+      const wasmName = simd ? "ort-wasm-simd.wasm" : "ort-wasm.wasm";
+      const wasmBuf = await getBuf(ORT_BASE + wasmName, "ortWasm", "تحميل محرّك التشغيل");
+      ort.env.wasm.wasmPaths = { [wasmName]: URL.createObjectURL(new Blob([wasmBuf], { type: "application/wasm" })) };
+      ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false;
+      const arcBuf = await getBuf(ARC_URL, "arc", "تحميل نموذج التعرف على الوش (ArcFace)");
+      label = "تجهيز نموذج التعرف"; post(true);
+      sess = await ort.InferenceSession.create(arcBuf, { executionProviders: ["wasm"] });
+      inName = sess.inputNames[0]; outName = sess.outputNames[0];
+      await loadScriptFrom(HUMAN_JS, "humanJs", "تحميل مكتبة محاذاة الوش");
+      label = "تحميل نموذج محاذاة الوش"; post(true);
+      human = new Human.Human({
+        backend: "webgl", modelBasePath: HUMAN_MODELS, debug: false,
+        face: { enabled: true, detector: { rotation: false, maxDetected: 3, minConfidence: 0.2 }, mesh: { enabled: true }, iris: { enabled: false },
+                description: { enabled: false }, emotion: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false } },
+        body: { enabled: false }, hand: { enabled: false }, object: { enabled: false }, gesture: { enabled: false }, segmentation: { enabled: false },
+        filter: { enabled: false },
+      });
+      await human.load();
+      await human.warmup();
+      done.humanModels = SIZES.humanModels; label = "جاهز"; post(true);
+    })();
+    ready.catch(() => { ready = null; });
+  }
+  return ready;
+}
+
+// ---------- محاذاة الوش (5 نقاط من mesh) ثم ArcFace ----------
+const TPL = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
+const avg = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const five = (m) => [avg(m[33], m[133]), avg(m[362], m[263]), m[1], m[61], m[291]];
+function align(src, P) {
+  let sx = 0, sy = 0, dx = 0, dy = 0;
+  for (let i = 0; i < 5; i++) { sx += P[i][0]; sy += P[i][1]; dx += TPL[i][0]; dy += TPL[i][1]; }
+  sx /= 5; sy /= 5; dx /= 5; dy /= 5;
+  let n1 = 0, n2 = 0, den = 0;
+  for (let i = 0; i < 5; i++) { const x = P[i][0] - sx, y = P[i][1] - sy, u = TPL[i][0] - dx, v = TPL[i][1] - dy; n1 += x * u + y * v; n2 += x * v - y * u; den += x * x + y * y; }
+  const a = n1 / den, b = n2 / den, tx = dx - (a * sx - b * sy), ty = dy - (b * sx + a * sy);
+  const c = document.createElement("canvas"); c.width = c.height = 112;
+  const g = c.getContext("2d"); g.setTransform(a, b, -b, a, tx, ty); g.drawImage(src, 0, 0);
+  return c;
+}
+async function arcEmbed(c112) {
+  const d = c112.getContext("2d").getImageData(0, 0, 112, 112).data, f = new Float32Array(3 * 112 * 112), N = 112 * 112;
+  for (let i = 0; i < N; i++) { f[i] = (d[i * 4] - 127.5) / 127.5; f[N + i] = (d[i * 4 + 1] - 127.5) / 127.5; f[2 * N + i] = (d[i * 4 + 2] - 127.5) / 127.5; }
+  const out = await sess.run({ [inName]: new ort.Tensor("float32", f, [1, 3, 112, 112]) });
+  const e = out[outName].data; let n = 0; for (let i = 0; i < e.length; i++) n += e[i] * e[i]; n = Math.sqrt(n) || 1;
+  const q = new Int8Array(512);   // بصمة 512 رقم بايت لكل رقم (×250)
+  for (let i = 0; i < 512; i++) q[i] = Math.max(-127, Math.min(127, Math.round(e[i] / n * 250)));
+  return q;
+}
+async function embedOne(bitmap) {
+  const c = document.createElement("canvas"); c.width = bitmap.width; c.height = bitmap.height;
+  c.getContext("2d").drawImage(bitmap, 0, 0);
+  if (bitmap.close) bitmap.close();
+  const r = await human.detect(c);
+  const faces = (r.face || []).filter((f) => f.mesh && f.mesh.length > 400);
+  if (!faces.length) return { emb: null, count: 0 };
+  faces.sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3]);   // أكبر وش
+  return { emb: await arcEmbed(align(c, five(faces[0].mesh))), count: faces.length };
+}
+
+addEventListener("message", (ev) => {
+  const m = ev.data || {};
+  if (!m.op) return;
+  chain = chain.then(async () => {
+    try {
+      await init();
+      if (m.op === "init") return parent.postMessage({ id: m.id, ok: true }, "*");
+      if (m.op === "embedMany") {
+        const out = [];
+        for (const b of m.bitmaps) out.push(await embedOne(b));
+        const bufs = out.map((o) => (o.emb ? o.emb.buffer : null));
+        return parent.postMessage({ id: m.id, embs: bufs, counts: out.map((o) => o.count) }, "*", bufs.filter(Boolean));
+      }
+      if (m.op === "selfie") {
+        const o = await embedOne(m.bitmap);
+        return parent.postMessage({ id: m.id, emb: o.emb ? o.emb.buffer : null, count: o.count }, "*", o.emb ? [o.emb.buffer] : []);
+      }
+    } catch (e) {
+      parent.postMessage({ id: m.id, error: String(e && e.message || e) }, "*");
+    }
+  });
+});
+parent.postMessage({ hello: true }, "*");
+</script>

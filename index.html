@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collage Picker · اختار أحسن الصور واعمل كولاج</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Collage Picker</h1>
+  <p class="sub">اختار فولدر صور، والموقع ينقّي أحسن البورتريهات والمجموعات الصغيرة (واضحة وبوشوش جديدة)، يقصّ كل صورة مربع، ويعمل كولاج واحد بالعدد اللي تطلبه.
+    <b>الصور ما بتترفعش على أي سيرفر — كل الشغل بيحصل في متصفحك.</b></p>
+
+  <section id="drop" class="drop" tabindex="0">
+    <div class="big">📁 اسحب الفولدر هنا</div>
+    <div class="row">
+      <label class="btn primary">اختار فولدر <input id="pickDir" type="file" webkitdirectory directory multiple hidden></label>
+      <label class="btn">أو اختار صور <input id="pickFiles" type="file" accept="image/*" multiple hidden></label>
+    </div>
+    <div id="found" class="muted">لسه ما اخترتش صور</div>
+  </section>
+
+  <section class="opts">
+    <label class="main">عدد الصور في الكولاج
+      <input id="target" type="number" min="1" max="2000" value="350"></label>
+    <details>
+      <summary>إعدادات متقدمة</summary>
+      <div class="grid">
+        <label>أقصى عدد ناس في الصورة <input id="maxPeople" type="number" min="1" max="12" value="4"></label>
+        <label>أقل حجم للوش (% من الصورة) <input id="minFace" type="number" min="1" max="60" value="15"></label>
+        <label>أقل وضوح <input id="minSharp" type="number" min="0" max="600" step="10" value="120"></label>
+        <label>أقل بُعد للصورة (px) <input id="minRes" type="number" min="0" max="4000" step="100" value="400"></label>
+        <label>حساسية «نفس الشخص» (٪) <input id="same" type="number" min="10" max="95" value="45"></label>
+        <label>حجم المربع في الكولاج (px) <input id="tile" type="number" min="64" max="800" step="32" value="256"></label>
+      </div>
+      <p class="muted small">زوّد «حساسية نفس الشخص» لو أشخاص مختلفة بتتعامل كأنها شخص واحد. قلّلها لو نفس الشخص بيتحسب جديد.</p>
+    </details>
+  </section>
+
+  <div class="row">
+    <button id="go" class="btn primary big" disabled>ابدأ</button>
+    <button id="stop" class="btn" hidden>إيقاف</button>
+  </div>
+
+  <section id="progress" hidden>
+    <div id="phase" class="muted"></div>
+    <div class="bar"><i id="bar"></i></div>
+  </section>
+
+  <section id="result" hidden>
+    <h2 id="summary"></h2>
+    <div id="tiers" class="tiers"></div>
+    <div class="row">
+      <a id="dlCollage" class="btn primary" download="collage.jpg">⬇ تحميل الكولاج</a>
+      <button id="dlZip" class="btn">⬇ الصور المربعة (ZIP)</button>
+      <button id="dlCsv" class="btn">⬇ تقرير CSV</button>
+    </div>
+    <div id="zipStatus" class="muted small"></div>
+    <img id="preview" alt="collage preview">
+  </section>
+</main>
+<footer>الصور بتتعالج على جهازك. أول مرة بيحمّل نماذج الوشوش (~30MB) من الإنترنت وبعد كده بتتخزن في المتصفح.</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
