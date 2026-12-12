@@ -10,6 +10,7 @@ const CROWD_FRAC = 0.25;        // ...but faces >= 25% of the biggest still coun
 const IMG_EXT = /\.(jpe?g|png|webp|bmp|gif|avif)$/i;
 const TIER_LABEL = [
   "ممتازة + شخص جديد", "ممتازة بس وشوشها اتشافت", "كويسة (مجموعة أكبر/وضوح أقل)", "فيها وش بس مش مثالية", "من غير وش (تعبئة)",
+  "شبه صورة تانية (تعبئة أخيرة)",
 ];
 
 const state = { files: [], infos: new Map(), picked: [], cancel: false, running: false };
@@ -81,6 +82,23 @@ function squareWindow(W, H, boxes, ref) {
   return horiz ? { x0: Math.floor(start), y0: 0, s, fits } : { x0: 0, y0: Math.floor(start), s, fits };
 }
 
+// Near-duplicate fingerprint: 16x16 colour thumbnail, normalised so that a dot product = Pearson correlation.
+const fpCanvas = document.createElement("canvas");
+fpCanvas.width = fpCanvas.height = 16;
+function fingerprint(src) {
+  const g = fpCanvas.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingQuality = "high";
+  g.drawImage(src, 0, 0, 16, 16);
+  const d = g.getImageData(0, 0, 16, 16).data, v = new Float32Array(768);
+  for (let i = 0, k = 0; i < 256; i++) { v[k++] = d[i * 4]; v[k++] = d[i * 4 + 1]; v[k++] = d[i * 4 + 2]; }
+  let m = 0; for (const x of v) m += x; m /= v.length;
+  let n = 0; for (let i = 0; i < v.length; i++) { v[i] -= m; n += v[i] * v[i]; }
+  n = Math.sqrt(n) || 1;
+  for (let i = 0; i < v.length; i++) v[i] /= n;
+  return v;
+}
+const similarity = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
 async function analyse(file) {
   const info = { file, name: file.name, size: file.size };
   let bmp;
@@ -89,6 +107,7 @@ async function analyse(file) {
   const canvas = toCanvas(bmp, DETECT_SIDE);
   if (bmp.close) bmp.close();
   const scale = canvas.width / W, short = Math.min(W, H);
+  info.thumb = fingerprint(canvas);
   Object.assign(info, { W, H, short, nFaces: 0, nVisible: 0, nFar: 0, nMain: 0, faceFrac: 0, sharp: 0, maxScore: 0, boxes: [] });
 
   const f = window.faceapi;
@@ -158,8 +177,17 @@ async function select(opt, status, infos) {
   }
   const rank = (i) => (i.score || 0) - (i.win.fits ? 0 : 0.3);
   const order = all.slice().sort((a, b) => tierOf.get(a) - tierOf.get(b) || rank(b) - rank(a) || b.size - a.size);
-  const picked = order.slice(0, opt.target).map((i) => ({ info: i, tier: tierOf.get(i) }));
-  return { picked, total: all.length, known: known.length };
+  // never take two shots of the same scene while there are other photos to choose from;
+  // look-alikes are only used at the very end, if the target still isn't reached
+  const dupThr = opt.dup / 100;
+  const chosen = [], twins = [];
+  for (const i of order) {
+    if (chosen.length >= opt.target) break;
+    if (chosen.some((c) => similarity(c.info.thumb, i.thumb) >= dupThr)) twins.push({ info: i, tier: 5 });
+    else chosen.push({ info: i, tier: tierOf.get(i) });
+  }
+  const picked = chosen.concat(twins.slice(0, opt.target - chosen.length));
+  return { picked, total: all.length, known: known.length, twins: twins.length };
 }
 
 // ---------------------------------------------------------------- rendering
@@ -229,7 +257,7 @@ function setProgress(text, frac) {
 function options() {
   const n = (id) => Number($(id).value);
   return { target: Math.max(1, n("target")), maxPeople: n("maxPeople"), minFace: n("minFace"), minSharp: n("minSharp"),
-    minRes: n("minRes"), same: n("same"), tile: n("tile") };
+    minRes: n("minRes"), same: n("same"), dup: n("dup"), tile: n("tile") };
 }
 const download = (blob, name) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
 
@@ -267,7 +295,7 @@ async function run() {
     const url = URL.createObjectURL(blob);
     $("preview").src = url; $("dlCollage").href = url;
 
-    const counts = [0, 0, 0, 0, 0];
+    const counts = [0, 0, 0, 0, 0, 0];
     sel.picked.forEach((p) => counts[p.tier]++);
     const short = sel.picked.length < opt.target;
     $("summary").textContent = `الكولاج: ${sel.picked.length} صورة (${cols}×${rows} · ${cols * T}×${rows * T}px)` +

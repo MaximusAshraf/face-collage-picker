@@ -32,9 +32,10 @@
         <label>أقل وضوح <input id="minSharp" type="number" min="0" max="600" step="10" value="120"></label>
         <label>أقل بُعد للصورة (px) <input id="minRes" type="number" min="0" max="4000" step="100" value="400"></label>
         <label>حساسية «نفس الشخص» (٪) <input id="same" type="number" min="10" max="95" value="45"></label>
-        <label>حجم المربع في الكولاج (px) <input id="tile" type="number" min="64" max="800" step="32" value="256"></label>
+        <label>حساسية الصور المتكررة (٪) <input id="dup" type="number" min="50" max="99" value="70"></label>
+                <label>حجم المربع في الكولاج (px) <input id="tile" type="number" min="64" max="800" step="32" value="256"></label>
       </div>
-      <p class="muted small">زوّد «حساسية نفس الشخص» لو أشخاص مختلفة بتتعامل كأنها شخص واحد. قلّلها لو نفس الشخص بيتحسب جديد.</p>
+      <p class="muted small">زوّد «حساسية نفس الشخص» لو أشخاص مختلفة بتتعامل كأنها شخص واحد. قلّلها لو نفس الشخص بيتحسب جديد. «حساسية الصور المتكررة»: كل ما قلّت، الموقع بيعتبر صور أكتر «نفس اللقطة» ويستبعدها.</p>
     </details>
   </section>
 
